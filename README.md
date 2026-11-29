@@ -14,7 +14,7 @@ components and 10.0.10240.0 static CRT. Then run:
 ./Build/Build-WindowsInstaller.ps1
 ```
 
-The build produces `build/DungeonRunnersLauncher.exe`. It fetches pinned
+The build produces `out/DungeonRunnersLauncher.exe`. It fetches pinned
 versions of [AardvarkManifest](https://github.com/MaxmilianBaron/AardvarkManifest),
 Mbed TLS and miniz. Pass `-ManifestSourceDirectory` to build
 against a local AardvarkManifest checkout.

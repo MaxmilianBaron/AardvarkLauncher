@@ -4,17 +4,18 @@
 #include <commctrl.h>
 #include <gdiplus.h>
 #include <cmath>
+#include <tuple>
 
 namespace dr {
 static HWND window=nullptr,primary=nullptr,update=nullptr,repair=nullptr,folder=nullptr,browse=nullptr,cancel=nullptr,quit=nullptr,addons=nullptr,addonInstall=nullptr,addonRemove=nullptr,addonClose=nullptr,addonList=nullptr,addonDescription=nullptr,website=nullptr,armory=nullptr,discord=nullptr,leaderboard=nullptr,desync=nullptr,gameMonitor=nullptr,monitorLabel=nullptr,verifyRepository=nullptr,verifyCommunity=nullptr,graphicsBackend=nullptr,graphicsLabel=nullptr,graphicsHint=nullptr;
 static std::vector<GameMonitor> monitors;
 static HFONT font=nullptr;
-static std::unique_ptr<Gdiplus::Font> paintedFont,buttonFont;
+static std::unique_ptr<Gdiplus::Font> paintedFont,titleFont,buttonFont,compactButtonFont;
 struct ButtonInk {
     std::unique_ptr<Gdiplus::Bitmap> image;
     Gdiplus::Rect bounds;
 };
-static std::map<std::pair<Path,bool>,ButtonInk> buttonLabels;
+static std::map<std::tuple<Path,bool,bool>,ButtonInk> buttonLabels;
 static HBRUSH fieldBrush=nullptr;
 static bool busy=false,closing=false,installed=false,addonsOpen=false,addonsInstalled=false;
 static Path root;
@@ -120,7 +121,7 @@ static void layout(HWND hwnd) {
     MoveWindow(leaderboard,left,linksTop+34,116,28,TRUE);
     MoveWindow(desync,left+content-138,linksTop+34,138,28,TRUE);
 }
-static void text(HDC dc,const std::wstring& value,RECT rect,COLORREF color,UINT format=DT_LEFT|DT_WORDBREAK,bool emphasis=false) {
+static void text(HDC dc,const std::wstring& value,RECT rect,COLORREF color,UINT format=DT_LEFT|DT_WORDBREAK,const Gdiplus::Font* face=nullptr) {
     using namespace Gdiplus;
     Graphics graphics(dc);
     graphics.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
@@ -132,15 +133,9 @@ static void text(HDC dc,const std::wstring& value,RECT rect,COLORREF color,UINT 
     const RectF bounds(static_cast<REAL>(rect.left),static_cast<REAL>(rect.top),
         static_cast<REAL>(rect.right-rect.left),static_cast<REAL>(rect.bottom-rect.top));
     const SolidBrush ink(Color(255,GetRValue(color),GetGValue(color),GetBValue(color)));
-    const auto* face=emphasis?buttonFont.get():paintedFont.get();
-    if(emphasis) {
-        const SolidBrush shadow(Color(220,18,8,3));
-        RectF offset=bounds;offset.Y+=1;
-        graphics.DrawString(value.c_str(),static_cast<INT>(value.size()),face,offset,&layout,&shadow);
-    }
-    graphics.DrawString(value.c_str(),static_cast<INT>(value.size()),face,bounds,&layout,&ink);
+    graphics.DrawString(value.c_str(),static_cast<INT>(value.size()),face?face:paintedFont.get(),bounds,&layout,&ink);
 }
-static ButtonInk render_button_label(const Path& label,bool disabled) {
+static ButtonInk render_button_label(const Path& label,bool disabled,const Gdiplus::Font& face) {
     using namespace Gdiplus;
     const Rect area(0,0,512,48);
     auto image=std::make_unique<Bitmap>(area.Width,area.Height,PixelFormat32bppARGB);
@@ -149,7 +144,7 @@ static ButtonInk render_button_label(const Path& label,bool disabled) {
         graphics.Clear(Color(0,0,0,0));
         graphics.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
         const SolidBrush ink(disabled?Color(255,169,142,104):Color(255,255,213,131));
-        graphics.DrawString(label.c_str(),static_cast<INT>(label.size()),buttonFont.get(),PointF(0,0),&ink);
+        graphics.DrawString(label.c_str(),static_cast<INT>(label.size()),&face,PointF(0,0),&ink);
     }
     BitmapData pixels{};
     if(image->LockBits(&area,ImageLockModeRead,PixelFormat32bppARGB,&pixels)!=Ok)return {};
@@ -183,8 +178,10 @@ static void paint_button(const DRAWITEMSTRUCT& item) {
 
         wchar_t label[80]{};
         GetWindowTextW(item.hwndItem,label,80);
-        auto cached=buttonLabels.try_emplace(std::make_pair(Path(label),disabled));
-        if(cached.second)cached.first->second=render_button_label(label,disabled);
+        const bool compact=item.hwndItem!=primary&&item.hwndItem!=update&&item.hwndItem!=addons&&item.hwndItem!=quit;
+        const auto& face=compact?*compactButtonFont:*buttonFont;
+        auto cached=buttonLabels.try_emplace(std::make_tuple(Path(label),disabled,compact));
+        if(cached.second)cached.first->second=render_button_label(label,disabled,face);
         const auto& ink=cached.first->second;
         if(ink.image) {
             const auto& source=ink.bounds;
@@ -194,7 +191,7 @@ static void paint_button(const DRAWITEMSTRUCT& item) {
             const Rect centered(inside.X+(inside.Width-width)/2,inside.Y+(inside.Height-height)/2,width,height);
             graphics.DrawImage(ink.image.get(),centered,source.X,source.Y,source.Width,source.Height,UnitPixel);
         } else {
-            text(item.hDC,label,rect,disabled?RGB(169,142,104):RGB(255,213,131),DT_CENTER|DT_VCENTER|DT_SINGLELINE,true);
+            text(item.hDC,label,rect,disabled?RGB(169,142,104):RGB(255,213,131),DT_CENTER|DT_VCENTER|DT_SINGLELINE,&face);
         }
     }
     if(item.itemState&ODS_FOCUS){
@@ -215,7 +212,7 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM wp,LPARAM lp) {
             if(logo){int logoWidth=r.right<760?260:300;graphics.DrawImage(logo.get(),(r.right-logoWidth)/2,r.right<760?12:25,logoWidth,logoWidth/4);}
             else {
                 const RECT title{r.right/2-140,20,r.right/2+140,r.right<760?78:126};
-                text(buffer,L"Dungeon Runners",title,RGB(248,208,141),DT_CENTER|DT_VCENTER|DT_SINGLELINE,true);
+                text(buffer,L"Dungeon Runners",title,RGB(248,208,141),DT_CENTER|DT_VCENTER|DT_SINGLELINE,titleFont.get());
             }
             int top=156,height=r.bottom-401-(graphics_supported()?38:0)-guideExtra();if(artwork&&height>=112) {
                 Gdiplus::SolidBrush black(Gdiplus::Color(255,0,0,0));
@@ -226,14 +223,14 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM wp,LPARAM lp) {
                     top+(height-image_height)/2,image_width,image_height),0.0f,224.0f,1024.0f,548.0f,Gdiplus::UnitPixel);
                 graphics.DrawRectangle(&border,left,top,width,height);
             }
-            if(addonsOpen&&height>0){height=r.bottom-(statusVisible()?151+guideExtra():61)-top;Gdiplus::SolidBrush panel(Gdiplus::Color(245,17,15,12));graphics.FillRectangle(&panel,left+2,top+2,width-4,height-4);graphics.DrawRectangle(&border,left,top,width,height);RECT heading={left+22,top+10,left+width-108,top+37};text(buffer,L"Dungeon Runners Addons",heading,RGB(243,204,132),DT_LEFT|DT_SINGLELINE,true);}
+            if(addonsOpen&&height>0){height=r.bottom-(statusVisible()?151+guideExtra():61)-top;Gdiplus::SolidBrush panel(Gdiplus::Color(245,17,15,12));graphics.FillRectangle(&panel,left+2,top+2,width-4,height-4);graphics.DrawRectangle(&border,left,top,width,height);RECT heading={left+22,top+10,left+width-108,top+37};text(buffer,L"Dungeon Runners Addons",heading,RGB(243,204,132),DT_LEFT|DT_SINGLELINE,titleFont.get());}
             if(statusVisible()){const int extra=guideExtra(), panelTop=r.bottom-139-extra;
             Gdiplus::SolidBrush dark(Gdiplus::Color(246,13,11,8));graphics.FillRectangle(&dark,left,panelTop,width,80+extra);
             Gdiplus::Pen edge(Gdiplus::Color(255,104,79,42));graphics.DrawRectangle(&edge,left,panelTop,width,80+extra);
             const RECT title={left+12,panelTop+9,left+width-(busy?94:12),panelTop+31};
-            text(buffer,status,title,RGB(248,208,141),DT_LEFT|DT_SINGLELINE|DT_END_ELLIPSIS,true);
+            text(buffer,status,title,RGB(248,208,141),DT_LEFT|DT_SINGLELINE|DT_END_ELLIPSIS,titleFont.get());
             const RECT explanation={left+12,panelTop+35,left+width-12,r.bottom-(extra?99:68)};
-            text(buffer,detail,explanation,RGB(242,229,202),DT_LEFT|DT_WORDBREAK|DT_NOPREFIX);
+            text(buffer,detail,explanation,RGB(242,229,202),DT_LEFT|DT_WORDBREAK|DT_NOPREFIX,buttonFont.get());
             if(busy&&total){Gdiplus::SolidBrush gold(Gdiplus::Color(255,220,183,94));graphics.FillRectangle(&gold,left+12,r.bottom-67,static_cast<int>((width-24)*std::min(completed,total)/total),4);}}}
             BitBlt(dc,0,0,r.right,r.bottom,buffer,0,0,SRCCOPY);SelectObject(buffer,old);DeleteObject(surface);DeleteDC(buffer);if(message==WM_PAINT)EndPaint(hwnd,&paint);return 0;}
         case WM_CTLCOLOREDIT:case WM_CTLCOLORSTATIC:case WM_CTLCOLORLISTBOX:{HDC dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,RGB(239,230,207));SetBkColor(dc,RGB(24,20,15));return reinterpret_cast<LRESULT>(fieldBrush);}
@@ -288,13 +285,11 @@ static void preview(const Path& destination) {
 int legacy_ui(bool smoke,const Path& previews) {
     if(smoke)verify_game_display();
     CoInitialize(nullptr);Gdiplus::GdiplusStartupInput input;ULONG_PTR graphics;require(Gdiplus::GdiplusStartup(&graphics,&input,nullptr)==Gdiplus::Ok,"Cannot initialize the launcher interface.");
-    auto regular=resource(204),bold=resource(205);
+    auto regular=resource(204);
     auto collection=std::make_unique<Gdiplus::PrivateFontCollection>();
-    const bool privateFonts=collection->AddMemoryFont(regular.data(),static_cast<int>(regular.size()))==Gdiplus::Ok
-        &&collection->AddMemoryFont(bold.data(),static_cast<int>(bold.size()))==Gdiplus::Ok;
-    DWORD regularCount=0,boldCount=0;
+    const bool privateFonts=collection->AddMemoryFont(regular.data(),static_cast<int>(regular.size()))==Gdiplus::Ok;
+    DWORD regularCount=0;
     const HANDLE regularHandle=AddFontMemResourceEx(regular.data(),static_cast<DWORD>(regular.size()),nullptr,&regularCount);
-    const HANDLE boldHandle=AddFontMemResourceEx(bold.data(),static_cast<DWORD>(bold.size()),nullptr,&boldCount);
     background=bitmap(201);artwork=bitmap(202);logo=bitmap(203);
     font=CreateFontW(-16,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
         OUT_TT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH|FF_ROMAN,regularHandle?L"Source Serif 4":L"Georgia");
@@ -302,9 +297,15 @@ int legacy_ui(bool smoke,const Path& previews) {
     {
         Gdiplus::FontFamily family(privateFonts?L"Source Serif 4":L"Georgia",privateFonts?collection.get():nullptr);
         const auto* face=family.GetLastStatus()==Gdiplus::Ok?&family:Gdiplus::FontFamily::GenericSerif();
-        paintedFont=std::make_unique<Gdiplus::Font>(face,16.f,Gdiplus::FontStyleRegular,Gdiplus::UnitPixel);
-        buttonFont=std::make_unique<Gdiplus::Font>(face,16.f,Gdiplus::FontStyleBold,Gdiplus::UnitPixel);
-        require(paintedFont->GetLastStatus()==Gdiplus::Ok&&buttonFont->GetLastStatus()==Gdiplus::Ok,"Cannot initialize launcher text rendering.");
+        const auto regular_face=[&](float size){
+            auto result=std::make_unique<Gdiplus::Font>(face,size,Gdiplus::FontStyleRegular,Gdiplus::UnitPixel);
+            require(result->GetLastStatus()==Gdiplus::Ok,"Cannot initialize launcher text rendering.");
+            return result;
+        };
+        paintedFont=regular_face(16.f);
+        titleFont=regular_face(17.f);
+        buttonFont=regular_face(14.f);
+        compactButtonFont=regular_face(12.f);
     }
     fieldBrush=CreateSolidBrush(RGB(24,20,15));
     root=under(local_data(),"Dungeon Runners");Path preference=under(local_data(),"Dungeon Runners Launcher/folder.txt");try{if(exists(preference))root=absolute(wide(string(read(preference,4096))));}catch(...){}
@@ -345,10 +346,10 @@ int legacy_ui(bool smoke,const Path& previews) {
     else if(smoke){status=L"Ready";detail=L"";DestroyWindow(window);}
     else{ShowWindow(window,SW_SHOW);UpdateWindow(window);run(0);}
     MSG message;while(GetMessageW(&message,nullptr,0,0)>0){if(message.message==WM_KEYDOWN&&message.wParam==VK_ESCAPE){if(addonsOpen){addonsOpen=false;refresh();InvalidateRect(window,nullptr,FALSE);}else SendMessageW(window,WM_CLOSE,0,0);continue;}if(!IsDialogMessageW(window,&message)){TranslateMessage(&message);DispatchMessageW(&message);}}
-    background.reset();artwork.reset();logo.reset();buttonLabels.clear();paintedFont.reset();buttonFont.reset();
+    background.reset();artwork.reset();logo.reset();buttonLabels.clear();
+    paintedFont.reset();titleFont.reset();buttonFont.reset();compactButtonFont.reset();
     DeleteObject(font);DeleteObject(fieldBrush);
     if(regularHandle)RemoveFontMemResourceEx(regularHandle);
-    if(boldHandle)RemoveFontMemResourceEx(boldHandle);
     collection.reset();Gdiplus::GdiplusShutdown(graphics);CoUninitialize();return 0;
 }
 }
