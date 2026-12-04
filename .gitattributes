@@ -1,0 +1,11 @@
+/src/cacert.pem text eol=lf
+*.ttf binary
+
+# Source and build configuration (GitHub Linguist).
+*.cpp linguist-language=C++ linguist-detectable -linguist-documentation
+*.h linguist-language=C++ linguist-detectable -linguist-documentation
+CMakeLists.txt linguist-language=CMake linguist-detectable -linguist-documentation
+*.ps1 linguist-language=PowerShell linguist-detectable -linguist-documentation
+/Build/windows-xp-imports.json linguist-language=JSON linguist-detectable -linguist-documentation
+/profiles/*.json linguist-language=JSON linguist-detectable -linguist-documentation
+/src/app.manifest linguist-language=XML linguist-detectable -linguist-documentation
